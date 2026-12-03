@@ -21,7 +21,7 @@
  *
  * 不由本脚本管理、也不会被它碰到的表（adminpage 自有，见 adminpage-api/prisma/pg/*.sql）：
  *   admin_roles · admin_permissions · admin_role_permissions · admin_user_roles ·
- *   firmware_update_logs · product_labels · product_serial_counters · admin_operation_logs
+ *   firmware_update_logs · product_labels · product_serial_counters · controller_software · admin_operation_logs
  *
  * Run: npm run init-db
  */
@@ -155,6 +155,15 @@ async function initDatabase() {
         password_hash       VARCHAR(255) NOT NULL,
         avatar_url          VARCHAR(255),
         jw_code             VARCHAR(50),
+        -- ← UserInfomation.Production。BillingUser（付费主体）判据的另一半：
+        --   billingUser = production AND jw_code IS NOT NULL。
+        --   现网两者完全重合（236 行 JWCode 非空全部 Production=1，零例外），
+        --   但那是巧合不是约束 —— 只填 JWCode 没勾 Production 就会静默失真。
+        -- ⚠️ 只用于展示 / 报表 / 巡检，**权限判定不许读它**（10 §4 的 M4）。
+        --   老规则 "Production=1 → [manager, owner]" 正是把付费当管辖权的反例，
+        --   它把 243 个 Owner 全变成了 Manager。Owner 是 controllers.owner_user_id，
+        --   与本列无关。
+        production          BOOLEAN      NOT NULL DEFAULT false,
         roles               VARCHAR[]    NOT NULL DEFAULT ARRAY['operator']::varchar[],
         managed_company_ids INTEGER[],
         activated           BOOLEAN      NOT NULL DEFAULT true,
@@ -335,6 +344,14 @@ async function initDatabase() {
         timezone_id       VARCHAR(50),
         production_status INTEGER,
         activated         BOOLEAN      NOT NULL DEFAULT false,
+        -- Owner（AccManagerId）本人的告警开关 ← ControllerInfo.SendSMSAlarm / SendEmailAlarm。
+        -- 被授权用户的同名开关在 user_controller_assignments 上，两条来源由
+        -- controller_alarm_subscriptions 视图统一成一个形状（09 §7.5）。
+        -- ⚠️ 在 Pro 里**只读**（2026-11-26 Hunter 定）：Pro 只写 UserInfomation 和
+        --   UserControllerAssignment 两张表，不写 ControllerInfo。改 Owner 的开关
+        --   要去老站或 adminpage —— 视图里 source='owner' 的行前端渲染成禁用。
+        send_sms_alarm    BOOLEAN      NOT NULL DEFAULT false,
+        send_email_alarm  BOOLEAN      NOT NULL DEFAULT false,
         creator           VARCHAR(50),
         tags              TEXT[],
         billing_email     VARCHAR(100),
@@ -781,6 +798,41 @@ async function initDatabase() {
          AND activated = true
          AND comm_types && ARRAY['ethernet', 'wifi', 'other']::varchar[]
        ORDER BY unit_id;
+    `);
+
+    // 一台设备上"谁会收到告警"的统一视图（09 §7.5）。开关来自两张表：
+    //   source='owner'       controllers.send_*_alarm        —— 设备 Owner 自己的开关
+    //   source='assignment'  user_controller_assignments     —— 被授权用户的开关
+    // 两者形状不同会让前端写两套，所以在库里对齐成一个。
+    //
+    // ⚠️ source='owner' 的行**只读**：Pro 不写 ControllerInfo，前端渲染成禁用。
+    // ⚠️ 这张视图不做去重 —— Owner 同时又有一行 UCA 时会出现两行（同一 unit_id +
+    //    user_id，source 不同）。那正是真实情况：两处各有开关、各自生效，
+    //    在这里合并会把"哪一处开着"的信息抹掉。谁优先由调用方按业务决定。
+    await client.query(`
+      CREATE VIEW controller_alarm_subscriptions AS
+      SELECT c.unit_id,
+             c.owner_user_id AS user_id,
+             'owner'::text   AS source,
+             u.email,
+             u.mobile,
+             u.activated,
+             c.send_email_alarm,
+             c.send_sms_alarm
+        FROM controllers c
+        JOIN users       u ON u.user_id = c.owner_user_id
+       WHERE c.owner_user_id IS NOT NULL
+      UNION ALL
+      SELECT a.unit_id,
+             a.user_id,
+             'assignment'::text,
+             u.email,
+             u.mobile,
+             u.activated,
+             a.send_email_alarm,
+             a.send_sms_alarm
+        FROM user_controller_assignments a
+        JOIN users u ON u.user_id = a.user_id;
     `);
 
     // ── 16. sync_runs —— 同步运行日志 ────────────────────────────────────────

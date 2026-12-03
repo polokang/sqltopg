@@ -79,7 +79,7 @@ docker-compose.yml           # 生产部署（镜像 adminpage.azurecr.io/sqltop
 ### 不归本项目管的表（adminpage 自有，`init-db` 不碰）
 
 `admin_roles` · `admin_permissions` · `admin_role_permissions` · `admin_user_roles` · `firmware_update_logs` ·
-`product_labels` · `product_serial_counters` · `admin_operation_logs`。建表脚本在 `adminpage/adminpage-api/prisma/pg/`。
+`product_labels` · `product_serial_counters` · `controller_software` · `admin_operation_logs`。建表脚本在 `adminpage/adminpage-api/prisma/pg/`。
 
 > ⚠️ `admin_` 前缀不代表归属。`admin_controller_notes` **是本项目建的**，前缀只是在说"仅内部可见"；
 > `admin_operation_logs` 则归 adminpage。`admin_controller_notes` 对应的客户侧表是 `controller_service_logs` ——
@@ -259,6 +259,7 @@ psql "$POSTGRESQL_URL" -v ON_ERROR_STOP=1 -f migrations/<文件>.sql
 | `005_sync_source_users_controllers.sql` | `users` / `controllers` 加回 `sync_source`（修同步竞态）。**部署新版同步服务前先跑** |
 | `007_users_user_name.sql` | `users` 新增 `user_name`（老站登录名），`name` 改为显示名；对齐 `admin_operation_logs` 历史字段名（表已换成 adminpage 的新结构时自动跳过这一步）。**部署新版同步服务前先跑** |
 | `006_avatar_and_last_login.sql` | 清掉历史上从 `Logo` 灌进来的 `avatar_url`、按旧口径（快 10 小时）存的 `last_login_at`。**部署新版同步服务后、Pro 上线前跑一次** |
+| `008_production_and_controller_alarms.sql` | `users` 加 `production`（← `UserInfomation.Production`，billingUser 判据的另一半，**仅展示/报表/巡检，权限判定不许读**）；`controllers` 加 `send_sms_alarm` / `send_email_alarm`（← `ControllerInfo`，设备 Owner 本人的开关，Pro 只读）；建视图 `controller_alarm_subscriptions` 把 Owner 与被授权用户两处开关对齐成一个形状。**部署新版同步服务前先跑** —— 新版 UPSERT 引用了这三列，顺序反了每轮同步都会报错回滚 |
 | `archive/` | 已被 `initDatabase.js` 取代的历史脚本，**不要执行**（002 删 `sync_source` 的决定已被 005 反转） |
 
 ---

@@ -21,6 +21,8 @@
  *   c.LinuxTimeZoneId   → timezone_id
  *   c.ProductionStatus  → production_status  (旧列名叫 "Status"，语义已正名)
  *   c.Activated         → activated
+ *   c.SendSMSAlarm      → send_sms_alarm     🆕 Owner 本人的告警开关（可空 BIT → false）
+ *   c.SendEmailAlarm    → send_email_alarm   🆕 Pro 里只读；改开关要去老站 / adminpage
  *   c.DateCreated       → created_at         (NOT NULL)
  *   c.DateLastUpdate    → updated_at         (NOT NULL；源列可空，空则回退到 DateCreated)
  *   c.SiteLocation      → creator            (⚠️ 装的是建档人 Andrew/Vish/…，不是站点位置)
@@ -127,6 +129,8 @@ async function migrateControllers(pgClient) {
       c.[LinuxTimeZoneId],
       c.[ProductionStatus],
       c.[Activated],
+      c.[SendSMSAlarm],
+      c.[SendEmailAlarm],
       c.[DateCreated],
       c.[DateLastUpdate],
       c.[SiteLocation],
@@ -180,6 +184,8 @@ async function migrateControllers(pgClient) {
          timezone_id,
          production_status,
          activated,
+         send_sms_alarm,
+         send_email_alarm,
          created_at,
          updated_at,
          creator,
@@ -189,7 +195,7 @@ async function migrateControllers(pgClient) {
          po_number,
          accessory_serial_numbers
        )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
       [
         row.UnitId,
         row.SerialNo         || null,
@@ -203,6 +209,8 @@ async function migrateControllers(pgClient) {
         row.LinuxTimeZoneId  || null,                   // timezone_id
         row.ProductionStatus ?? null,                   // production_status
         toBool(row.Activated),
+        toBool(row.SendSMSAlarm),                       // send_sms_alarm（Owner 本人的开关，可空 BIT → false）
+        toBool(row.SendEmailAlarm),                     // send_email_alarm
         row.DateCreated,                                // created_at（NOT NULL，已在前置检查兜住）
         row.DateLastUpdate || row.DateCreated,          // updated_at（NOT NULL，源列可空则回退）
         nullIfBlank(row.SiteLocation),                  // creator（建档人，不是站点位置）

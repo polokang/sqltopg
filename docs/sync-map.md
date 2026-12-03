@@ -77,7 +77,7 @@ OperationLog ┈┈（只读，认备注作者）┈┈▶  admin_controller_not
 | 类别 | 表 |
 |---|---|
 | Pro 自有（SQL Server 无对应） | `user_identities`（Passkey / Google 绑定）、`user_mfa_factors`；`users.managed_company_ids` 这一列 INSERT 给初值，之后**永不覆盖** |
-| adminpage 自有（sqltopg 不碰） | `admin_roles`、`admin_permissions`、`admin_role_permissions`、`admin_user_roles`、`firmware_update_logs`、`product_labels`、`product_serial_counters`、**`admin_operation_logs`**（建表脚本都在 `adminpage/adminpage-api/prisma/pg/`） |
+| adminpage 自有（sqltopg 不碰） | `admin_roles`、`admin_permissions`、`admin_role_permissions`、`admin_user_roles`、`firmware_update_logs`、`product_labels`、`product_serial_counters`、`controller_software`、**`admin_operation_logs`**（建表脚本都在 `adminpage/adminpage-api/prisma/pg/`） |
 | sqltopg 自己的运行日志 | `sync_runs` |
 | 尚未实现 | 字典表 `setup_versions`、`user_types`、`controller_plans`、`countries`、`states`（迁移路线图 M8，标为待做） |
 

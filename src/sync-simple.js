@@ -54,6 +54,20 @@
  *   · users.jw_code 新增；companies 不再有 jw_code
  *   · companies 纳入同步（原先只有一次性迁移，老站新增公司后 PG 看不到 —— R-006）
  *   · 授权表按 (user_id, unit_id) 冲突，不再把 SeqKey 写进 id（R-007）
+ *
+ * ── 2026-12-03 新增两组列（09 §7.4 的第 ④ 步 + 10 §6.1）────────────────────
+ *
+ *   · users.production ← UserInfomation.Production
+ *     BillingUser（付费主体）= production AND jw_code 非空。**只是存下来**，
+ *     上面那条"roles 不再读 Production"原封不动有效 —— 同步这一列不等于
+ *     把它放回派生链。权限判定读它是违反 10 §4 M4 的。
+ *     Owner 与它无关：owner_user_id 直接取 ControllerInfo.AccManagerId。
+ *   · controllers.send_sms_alarm / send_email_alarm ← ControllerInfo.SendSMSAlarm /
+ *     SendEmailAlarm。设备 Owner 本人的告警开关，Pro 里只读（不写 ControllerInfo）。
+ *     与 user_controller_assignments 上的同名列由视图
+ *     controller_alarm_subscriptions 统一（09 §7.5）。
+ *
+ *   ⚠️ 这两组列的生产 DDL 在 migrations/008，**先跑它再部署本版**。
  */
 
 import dotenv from 'dotenv';
@@ -221,6 +235,7 @@ async function syncUsers(pgClient, mssqlPool) {
     SELECT
       UserId, CompanyId, UserTypeId, Mobile, IsPhoneVerified, Email,
       UserName, Name, PasswordHash, JWCode,
+      Production,                                   -- BillingUser 判据的另一半，仅展示/报表/巡检
       Activated, RequiresTwoFactorAuth,
       LastLoginTime, DateCreated,
       COALESCE(LastUpdateDate, DateCreated) AS LastUpdateDate
@@ -254,6 +269,9 @@ async function syncUsers(pgClient, mssqlPool) {
       // Pro 独有（Q18）：老库 Logo 是公司 logo 不是头像。仅 INSERT 生效（给 NULL），DO UPDATE 不含此列
       avatar_url:          null,
       jw_code:             deriveJwCode(row.JWCode),
+      // billingUser = production AND jw_code 非空。直通，不参与任何派生 ——
+      // 尤其不参与 roles / owner：Owner 是 controllers.owner_user_id（← AccManagerId）
+      production:          toBool(row.Production),
       roles:               deriveRoles(row.UserTypeId),
       // 仅 INSERT 时生效 —— 不变式 I3，UPSERT_USERS 的 DO UPDATE 不含此列
       managed_company_ids: deriveManagedCompanyIds(row.UserTypeId, row.CompanyId),
@@ -293,6 +311,7 @@ async function syncControllers(pgClient, mssqlPool, validUserIds, validCompanyId
       c.CompanyId,                                  -- 设备自己的公司（不是 Owner 的，R-003）
       c.SystemID, c.FirmwareVersion, c.ControllerModel, c.LinuxTimeZoneId,
       c.ProductionStatus, c.Activated,
+      c.SendSMSAlarm, c.SendEmailAlarm,              -- Owner 本人的告警开关（09 §7.4，Pro 只读）
       c.DateCreated,
       COALESCE(c.DateLastUpdate, c.DateCreated) AS DateLastUpdate,
       c.SiteLocation, c.Suburb,
@@ -341,6 +360,9 @@ async function syncControllers(pgClient, mssqlPool, validUserIds, validCompanyId
       timezone_id:       row.LinuxTimeZoneId || null,
       production_status: row.ProductionStatus ?? null,
       activated:         toBool(row.Activated),
+      // 源列是可空 BIT，NULL 按"没开"处理（PG 侧 NOT NULL DEFAULT false）
+      send_sms_alarm:    toBool(row.SendSMSAlarm),
+      send_email_alarm:  toBool(row.SendEmailAlarm),
       created_at:        row.DateCreated,
       updated_at:        row.DateLastUpdate,
       creator:           nullIfBlank(row.SiteLocation),

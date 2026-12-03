@@ -48,6 +48,23 @@
  * ⚠️ users 的 DO UPDATE **刻意不含 managed_company_ids**（不变式 I3，见
  *    sync-simple.js 头部）：SQL Server 没有这个字段，它由 Pro 人工维护。
  *    它出现在 INSERT 的列里（新用户要有初值），但更新时绝不覆盖。
+ *
+ * ── 🔴 加一列必须改五处，漏一处就静默失效 ───────────────────────────────────
+ *
+ * 变更检测的列表是**手写**的，PG 不会提醒你漏了谁。新增一列要同时改：
+ *
+ *   ① INSERT 的列名表            ② SELECT 的 x.<col>
+ *   ③ jsonb_to_recordset 的列定义 ④ ON CONFLICT DO UPDATE SET
+ *   ⑤ `IS DISTINCT FROM` 的**两个元组**  ← 最容易漏的就是这一条
+ *
+ * 漏掉 ⑤ 的后果是：列加了、DO UPDATE 里也写了，但只要行的其他列没变，
+ * WHERE 就判定"无变化"而整行跳过 —— **这一列永远不会更新，且不报任何错**。
+ * 新装的环境因为走 INSERT 分支反而是对的，于是只有生产会错。
+ * （2026-11-27 改 CompanyId 能在 61 秒内同步过来，正是因为它在元组里。）
+ *
+ * 还要同步改 sync-simple.js 的 SELECT + payload、migration-*.js 的一次性迁移
+ * （不变式 I1：两条路径必须产出完全一致的结果），以及 initDatabase.js 的建表语句
+ * —— 否则下次 init-db 重建后这一列又没了。生产上加列走 migrations/，不要跑 init-db。
  */
 
 /** 一次 statement 塞多少行。1000 行的 JSON 约 300 KB，足够小、又把往返压到个位数。 */
@@ -101,13 +118,13 @@ WHERE (companies.name, companies.phone, companies.email,
 export const UPSERT_USERS = `
 INSERT INTO users (
   user_id, company_id, email, email_verified, mobile, mobile_verified,
-  name, user_name, password_hash, avatar_url, jw_code,
+  name, user_name, password_hash, avatar_url, jw_code, production,
   roles, managed_company_ids, activated, mfa_enabled,
   last_login_at, created_at, updated_at
 )
 SELECT
   x.user_id, x.company_id, x.email, x.email_verified, x.mobile, x.mobile_verified,
-  x.name, x.user_name, x.password_hash, x.avatar_url, x.jw_code,
+  x.name, x.user_name, x.password_hash, x.avatar_url, x.jw_code, x.production,
   ARRAY(SELECT jsonb_array_elements_text(x.roles))::varchar[],
   ARRAY(SELECT jsonb_array_elements_text(x.managed_company_ids)::int),
   x.activated, x.mfa_enabled,
@@ -116,7 +133,7 @@ SELECT
     user_id int, company_id int, email varchar, email_verified boolean,
     mobile varchar, mobile_verified boolean, name varchar, user_name varchar,
     password_hash varchar,
-    avatar_url varchar, jw_code varchar,
+    avatar_url varchar, jw_code varchar, production boolean,
     roles jsonb, managed_company_ids jsonb,
     activated boolean, mfa_enabled boolean,
     last_login_at timestamptz, created_at timestamptz, updated_at timestamptz
@@ -131,6 +148,7 @@ ON CONFLICT (user_id) DO UPDATE SET
   user_name       = EXCLUDED.user_name,
   password_hash   = EXCLUDED.password_hash,
   jw_code         = EXCLUDED.jw_code,
+  production      = EXCLUDED.production,
   roles           = EXCLUDED.roles,
   activated       = EXCLUDED.activated,
   mfa_enabled     = EXCLUDED.mfa_enabled,
@@ -140,12 +158,12 @@ ON CONFLICT (user_id) DO UPDATE SET
 WHERE users.sync_source <> 'mssql'
    OR (users.company_id, users.email, users.email_verified, users.mobile,
        users.mobile_verified, users.name, users.user_name, users.password_hash,
-       users.jw_code, users.roles, users.activated, users.mfa_enabled,
+       users.jw_code, users.production, users.roles, users.activated, users.mfa_enabled,
        users.last_login_at, users.updated_at)
   IS DISTINCT FROM
       (EXCLUDED.company_id, EXCLUDED.email, EXCLUDED.email_verified, EXCLUDED.mobile,
        EXCLUDED.mobile_verified, EXCLUDED.name, EXCLUDED.user_name, EXCLUDED.password_hash,
-       EXCLUDED.jw_code, EXCLUDED.roles, EXCLUDED.activated, EXCLUDED.mfa_enabled,
+       EXCLUDED.jw_code, EXCLUDED.production, EXCLUDED.roles, EXCLUDED.activated, EXCLUDED.mfa_enabled,
        GREATEST(users.last_login_at, EXCLUDED.last_login_at), EXCLUDED.updated_at)
 `;
 
@@ -155,7 +173,8 @@ export const UPSERT_CONTROLLERS = `
 INSERT INTO controllers (
   unit_id, serial_no, sim_card_no, comm_types, owner_user_id, company_id,
   system_id, system_type, model_code, timezone_id, production_status,
-  activated, created_at, updated_at, creator, tags, billing_email,
+  activated, send_sms_alarm, send_email_alarm,
+  created_at, updated_at, creator, tags, billing_email,
   bar_code, po_number, accessory_serial_numbers
 )
 SELECT
@@ -163,7 +182,8 @@ SELECT
   ARRAY(SELECT jsonb_array_elements_text(x.comm_types))::varchar[],
   x.owner_user_id, x.company_id,
   x.system_id, x.system_type, x.model_code, x.timezone_id, x.production_status,
-  x.activated, x.created_at, x.updated_at, x.creator,
+  x.activated, x.send_sms_alarm, x.send_email_alarm,
+  x.created_at, x.updated_at, x.creator,
   ARRAY(SELECT jsonb_array_elements_text(x.tags))::text[],
   x.billing_email,
   x.bar_code, x.po_number,
@@ -173,6 +193,7 @@ SELECT
     owner_user_id int, company_id int,
     system_id varchar, system_type varchar, model_code varchar,
     timezone_id varchar, production_status int, activated boolean,
+    send_sms_alarm boolean, send_email_alarm boolean,
     created_at timestamptz, updated_at timestamptz, creator varchar,
     tags jsonb, billing_email varchar,
     bar_code varchar, po_number varchar, accessory_serial_numbers jsonb
@@ -189,6 +210,8 @@ ON CONFLICT (unit_id) DO UPDATE SET
   timezone_id       = EXCLUDED.timezone_id,
   production_status = EXCLUDED.production_status,
   activated         = EXCLUDED.activated,
+  send_sms_alarm    = EXCLUDED.send_sms_alarm,
+  send_email_alarm  = EXCLUDED.send_email_alarm,
   updated_at        = EXCLUDED.updated_at,
   creator           = EXCLUDED.creator,
   tags              = EXCLUDED.tags,
@@ -203,7 +226,9 @@ WHERE controllers.sync_source <> 'mssql'
        controllers.company_id, controllers.system_id,
        controllers.system_type, controllers.model_code, controllers.timezone_id,
        controllers.production_status,
-       controllers.activated, controllers.updated_at, controllers.creator,
+       controllers.activated,
+       controllers.send_sms_alarm, controllers.send_email_alarm,
+       controllers.updated_at, controllers.creator,
        controllers.tags, controllers.billing_email, controllers.bar_code,
        controllers.po_number, controllers.accessory_serial_numbers)
   IS DISTINCT FROM
@@ -212,7 +237,9 @@ WHERE controllers.sync_source <> 'mssql'
        EXCLUDED.company_id, EXCLUDED.system_id,
        EXCLUDED.system_type, EXCLUDED.model_code, EXCLUDED.timezone_id,
        EXCLUDED.production_status,
-       EXCLUDED.activated, EXCLUDED.updated_at, EXCLUDED.creator,
+       EXCLUDED.activated,
+       EXCLUDED.send_sms_alarm, EXCLUDED.send_email_alarm,
+       EXCLUDED.updated_at, EXCLUDED.creator,
        EXCLUDED.tags, EXCLUDED.billing_email, EXCLUDED.bar_code,
        EXCLUDED.po_number, EXCLUDED.accessory_serial_numbers)
 `;

@@ -21,6 +21,8 @@
  *   PasswordHash          → password_hash
  *   Logo                  → **不迁**。老库 Logo 是公司 logo（→ companies.logo_url），avatar_url 是 Pro 独有、初始 NULL
  *   JWCode                → jw_code         🆕
+ *   Production            → production      🆕  billingUser = production AND jw_code 非空。
+ *                                               直通，**不参与任何派生**（见下方 ①）
  *   UserTypeId            → roles                见 derive.deriveRoles
  *   UserTypeId+CompanyId  → managed_company_ids  见 derive.deriveManagedCompanyIds
  *   Activated             → activated
@@ -36,6 +38,9 @@
  *    旧规则 `Production=1 → ['manager','owner']` 把 243 个 Owner 全变成 Manager，
  *    导致挂在同一 CompanyId 下的客户互相可见（3001 一家 71 个客户、1373 台设备）。
  *    Owner 是 per-controller 关系，运行时按 controllers.owner_user_id 判定。
+ *    2026-12-03 补：Production **作为一列同步过来了**，但这一条照旧有效 ——
+ *    存下来是为了 billingUser 判据、报表和巡检（10 §6.3），不是为了派生角色。
+ *    权限判定读 production 或 jw_code 违反 10 §4 的 M4。
  *
  * ② **加 jw_code。** 邮件："Jiwa Code should be linked to Owner -> so maybe in
  *    userinfomation. Companies don't need a jiwa code."
@@ -101,6 +106,7 @@ async function migrateUsers(pgClient) {
       PasswordHash,
       Logo,
       JWCode,
+      Production,
       Activated,
       RequiresTwoFactorAuth,
       LastLoginTime,
@@ -154,6 +160,7 @@ async function migrateUsers(pgClient) {
          password_hash,
          avatar_url,
          jw_code,
+         production,
          roles,
          managed_company_ids,
          activated,
@@ -162,7 +169,7 @@ async function migrateUsers(pgClient) {
          created_at,
          updated_at
        )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
       [
         row.UserId,
         row.CompanyId,
@@ -175,6 +182,7 @@ async function migrateUsers(pgClient) {
         row.PasswordHash || '',
         null,                                     // avatar_url（Pro 独有，Q18）
         deriveJwCode(row.JWCode),                 // jw_code
+        toBool(row.Production),                   // production（billingUser 判据的另一半，不参与派生）
         roles,
         managedCompanyIds,
         toBool(row.Activated),
