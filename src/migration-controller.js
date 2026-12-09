@@ -39,7 +39,7 @@
  *    company_id 改取 `c.CompanyId`（设备自己的公司），不再取 Owner 所属公司。
  *    依据是 David Grevell 的权限模型邮件 —— `ControllerInfo.companyId` 的语义就是
  *    "这台设备由哪家公司管理"，而它正是 Manager 权限的判据
- *    （`managed_company_ids ∋ company_id`）。生产数据里两者有 223 台不同，取错会让
+ *    （`user_role_assignments` 里 manager 被授权的公司）。生产数据里两者有 223 台不同，取错会让
  *    Pro 与老站的 Manager 可见范围不一致。
  *
  *    保留 LEFT JOIN UserInfomation 只为取 billing_email（Owner 的邮箱）。

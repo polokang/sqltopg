@@ -51,7 +51,7 @@ docker-compose.yml           # 生产部署（镜像 adminpage.azurecr.io/sqltop
 | 表 | 数据源 | 说明 |
 |---|---|---|
 | `companies` | `dbo.CompanyInfomation` | 公司（用真名 `CompanyName`）。**没有 `jw_code`**。`logo_url` 优先取该公司 Owner（`Production=1`）用户的 `UserInfomation.Logo`，再回退 `CompanyLogoName`（`derive.deriveCompanyLogo`） |
-| `users` | `dbo.UserInfomation` | `name` ← `Name`（显示名），`user_name` ← `UserName`（老站登录名）；`roles` 由 `UserTypeId` 派生；`jw_code` ← `JWCode`；`managed_company_ids`、`avatar_url` 是 Pro 独有数据，`last_login_at` 取两边较晚值（见约定 ④） |
+| `users` | `dbo.UserInfomation` | `name` ← `Name`（显示名），`user_name` ← `UserName`（老站登录名）；`roles` 由 `UserTypeId` 派生；`jw_code` ← `JWCode`；`avatar_url` 是 Pro 独有数据，`last_login_at` 取两边较晚值（见约定 ④） |
 | `controllers` | `dbo.ControllerInfo` | `company_id` 取**设备自己的** `CompanyId`；`billing_email` 取 Owner（`AccManagerId`）的 `Email`，派生值（R-004） |
 | `user_controller_assignments` | `dbo.UserControllerAssignment` | 按 `(user_id, unit_id)` 自然键；`permission` 见下 |
 | `user_identities` | **无**（Pro 自有） | Passkey / Google 绑定，不同步 |
@@ -101,11 +101,18 @@ docker-compose.yml           # 生产部署（镜像 adminpage.azurecr.io/sqltop
 
 ### 角色派生（`derive.js` 的 `deriveRoles`）
 
-| `UserTypeId` | `roles` | `managed_company_ids` 初值 |
-|---|---|---|
-| 22 AquariusSuperUser | `['super']` | `[]` |
-| 24 CorporateManager | `['manager']` | `[本人 CompanyId]` |
-| 其他 | `['operator']` | `[]` |
+| `UserTypeId` | `roles` |
+|---|---|
+| 22 AquariusSuperUser | `['super']` |
+| 24 CorporateManager | `['manager']` |
+| 其他 | `['operator']` |
+
+> 🗑️ 原先这里还有一列「`managed_company_ids` 初值」（24 → `[本人 CompanyId]`）。
+> 2026-12-07 第 ⑤ 步把 manager 判定切到 Pro 独有的 `user_role_assignments`，
+> 该列已删（`migrations/009`），`deriveManagedCompanyIds` 也一并退役。
+>
+> ⚠️ **`roles` 自身也已降级**：Pro 不再拿它做权限判定，只留给 adminpage 的对账巡检。
+> 等 SQL Server 下线、`super` 完全迁进 `user_role_assignments` 之后，这一列也会删。
 
 **没有 `owner` 角色** —— Owner 是 per-controller 关系（`controllers.owner_user_id`），运行时按 `owner_user_id = user_id` 判定。
 
@@ -144,8 +151,8 @@ companies → users → controllers → user_controller_assignments → 回填 c
 - 下一轮快照里有了它，UPSERT 就把它改回 `'mssql'`（字段没变化也改），此后源库删了它才会被正常清理。
 - 长期停在 `'pro'` 的 `users` / `controllers` 行 = Pro 双写漏了权威库，由对账发现。
 
-**④ `users` 上三个同步不能直接覆盖的字段。**
-- `managed_company_ids`：SQL Server 没有这个字段，INSERT 时给派生初值，之后只由 Pro 界面维护。
+**④ `users` 上两个同步不能直接覆盖的字段。**
+（原先是三个，`managed_company_ids` 已于 2026-12-07 随第 ⑤ 步删除。）
 - `avatar_url`：Pro 独有（老库 `UserInfomation.Logo` 是**公司 logo**，进 `companies.logo_url`）。INSERT 时给 NULL，之后同步不碰。
 - `last_login_at`：Pro 登录只写 PG，同步取 `GREATEST(PG 现值, 老库值)`。老库 `LastLoginTime` 是布里斯班墙上时间，
   先用 `derive.wallClockToInstant` 换算成真时刻再比较，否则老库的值永远快 10 小时。
@@ -235,11 +242,10 @@ npm run sync
 
 - **删除重建**：镜像表（`companies`、`users`、`controllers`、`user_controller_assignments`、`user_identities`、`user_mfa_factors`）和 4 个视图。
 - **保留**：「跨重建保留的表」一节的 6 张；adminpage 的表完全不碰。
-- ⚠️ `users.managed_company_ids` 的人工配置、`user_identities`（passkey）、`user_mfa_factors`、Pro 写的 `'pro'` 授权行都会丢。
-  Pro 上线后**不要再重建**，改用 `migrations/` 原地升级。重建前先备份人工配置：
-  ```sql
-  SELECT user_id, managed_company_ids FROM users WHERE array_length(managed_company_ids, 1) > 1;
-  ```
+- ⚠️ `user_identities`（passkey）、`user_mfa_factors`、Pro 写的 `'pro'` 授权行都会丢。
+  Pro 上线后**不要再重建**，改用 `migrations/` 原地升级。
+- ✅ RBAC 的人工授权（跨公司 manager、super）在 `user_role_assignments` 里，
+  本脚本**完全不知道这张表**，所以重建碰不到它（09 §9 ② 刻意如此）。
 - 重建后表是空的，要立刻 `npm run sync` 灌数据。
 
 `npm run migrate` 是早期的逐表迁移流程（`init-db` + 4 个 `migration-*.js`），只覆盖四张核心表；现在重建后直接跑 `sync` 即可。

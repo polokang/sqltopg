@@ -19,7 +19,7 @@
  * 不同步（Pro 自有数据，SQL Server 没有对应表/字段）：
  *   user_identities            Passkey / Google 绑定
  *   user_mfa_factors           MFA
- *   users.managed_company_ids  ⚠️ 见下方 I3
+ *   user_role_assignments      RBAC 的人工授权（09 §4）—— sqltopg 完全不碰这张表
  *
  * 策略：全量读源库 → 按主键 UPSERT → 删掉源库已消失的行（孤儿清理）。
  * 四张表在**同一个事务**里完成。
@@ -39,12 +39,14 @@
  *    下一轮快照里有了它，UPSERT 就把它"收编"为 'mssql'，此后源库删了它才会被清理。
  *    （2026-10-14 方案 A 阶段 0.2：users / controllers 重新加回此列。）
  *
- * I3 **users.managed_company_ids 永不被覆盖。**
- *    SQL Server 没有这个字段。初值由 derive.deriveManagedCompanyIds 给
- *    （CorporateManager → [本人公司]），之后只由 Pro 的界面维护 —— David 邮件里
- *    Nick Duncan / Jay Dean 要管 HydroChem 多家分公司，只能人工配成
- *    [2002, 2008, 2034, ...]。所以它出现在 INSERT 的列里（新用户要有初值），
- *    但**刻意不出现在 ON CONFLICT DO UPDATE SET 里**。
+ * I3 ~~users.managed_company_ids 永不被覆盖~~ **已随该列一起退役**（2026-12-07，第 ⑤ 步）。
+ *    这条不变式曾经描述一个特例：那一列 SQL Server 没有、由 Pro 人工维护，
+ *    所以它在 INSERT 的列里（新用户要有初值）却刻意不在 DO UPDATE SET 里。
+ *    第 ⑤ 步把 manager 判定切到了 Pro 独有的 `user_role_assignments`，
+ *    列由 migrations/009 删掉，本文件不再写它，特例消失。
+ *    ⚠️ 留下的教训仍然有效：**"只 INSERT 不 UPDATE" 的列是陷阱** ——
+ *    新环境走 INSERT 路径看起来一切正常，只有跑了很久的生产库才会暴露问题。
+ *    以后真要再加这种列，务必在本处和 upserts.js 两边都写清楚。
  *
  * ── 2026-09-09 的语义变更（依据 David Grevell 的权限模型邮件）────────────────
  *
@@ -78,7 +80,6 @@ import { resolve } from 'path';
 import {
   USER_TYPE,
   deriveRoles,
-  deriveManagedCompanyIds,
   deriveJwCode,
   deriveDisplayName,
   deriveLoginName,
@@ -273,8 +274,6 @@ async function syncUsers(pgClient, mssqlPool) {
       // 尤其不参与 roles / owner：Owner 是 controllers.owner_user_id（← AccManagerId）
       production:          toBool(row.Production),
       roles:               deriveRoles(row.UserTypeId),
-      // 仅 INSERT 时生效 —— 不变式 I3，UPSERT_USERS 的 DO UPDATE 不含此列
-      managed_company_ids: deriveManagedCompanyIds(row.UserTypeId, row.CompanyId),
       activated:           toBool(row.Activated),
       mfa_enabled:         toBool(row.RequiresTwoFactorAuth),
       // 墙上时间 → 真时刻；UPSERT 取与 PG 现值较晚者（Q19，Pro 登录只写 PG）

@@ -77,23 +77,25 @@ export function deriveRoles(userTypeId) {
     return ['operator'];
 }
 
-/**
- * users.managed_company_ids 的**初始值**。
+/*
+ * ── 🗑️ deriveManagedCompanyIds 已删除（2026-12-07，第 ⑤ 步）─────────────────
  *
- * ⚠️ 这一列是 **Pro 独有数据，增量同步永不覆盖它**（见 sync-simple.js 的
- *    ON CONFLICT DO UPDATE 子句里刻意不含此列）。SQL Server 里没有对应字段。
+ * 它曾经给 `users.managed_company_ids` 一个派生初值
+ * （CorporateManager → [本人公司]，其余 → []），之后由 Pro 界面维护。
  *
- * 初始值：CorporateManager → [本人公司]；其余 → []
- *   生产数据上这 171 个 CorporateManager 恰好分布在 171 家不同公司（一家一个），
- *   所以这个默认值不会造成越权。
+ * 第 ⑤ 步把 manager 判定整个切到了 Pro 独有的 `user_role_assignments` 表，
+ * `users.managed_company_ids` 这一列随后被删（migrations/009）。
+ * 按不变式 I1「派生规则只在 derive.js 里」，函数也一起删，不留空壳。
  *
- * 之后由 Pro 的界面维护。邮件里 Nick Duncan / Jay Dean 要管 HydroChem 的多家分公司
- * （VIC + NSW + QLD + WA + SA），只能人工配成 [2002, 2008, 2034, ...]。
+ * ⚠️ **这带来一个缺口，sqltopg 刻意不补**：老站新封一个 CorporateManager
+ *    （UserTypeId = 24）时，以前他自动就是自己公司的 manager；现在什么也拿不到。
+ *    补法**不是**让 sqltopg 去写 `user_role_assignments` —— 那张表是 Pro 独有的
+ *    人工配置，sqltopg 完全不知道它的存在是刻意设计（09 §9 ②：init-db 的
+ *    DROP 列表碰不到它，天然安全）。
+ *    已定的补法是 adminpage 卡片 ④ 加一格巡检把漏网的人捞出来，
+ *    等 Pro 的公司管理界面做出来后由界面负责。
+ *    见 Aquareporter-pro/docs/requirements/specs/R-134-step5-capping.md §6.4。
  */
-export function deriveManagedCompanyIds(userTypeId, companyId) {
-    if (userTypeId === USER_TYPE.CORPORATE_MANAGER && companyId != null) return [companyId];
-    return [];
-}
 
 // ─── 字段级映射 ──────────────────────────────────────────────────────────────
 

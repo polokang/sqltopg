@@ -21,13 +21,13 @@
  * ── 为什么用 jsonb_to_recordset 而不是 unnest ────────────────────────────────
  *
  * `unnest($1::int[], $2::text[], …)` 需要每列一个数组，但 users.roles /
- * users.managed_company_ids / controllers.tags 本身就是**数组列** —— unnest 会把
+ * controllers.tags 本身就是**数组列** —— unnest 会把
  * 它们拍平，表达不了"每行一个数组"。JSON 天然支持嵌套，而且只需要一个参数。
  *
  * 数组列在 SQL 里用 `ARRAY(SELECT jsonb_array_elements_text(x.col))` 还原。
  * ⚠️ 空数组 `[]` 会得到 `{}`（空数组）而不是 NULL —— 必须如此，因为逐行写法
- *    产出的就是 `{}`（生产数据里 4905 行 managed_company_ids 和 5613 行 tags
- *    都是 `{}`）。两者不一致会让每轮同步都误判为"有变化"。
+ *    产出的就是 `{}`（生产数据里 5613 行 tags 都是 `{}`）。
+ *    两者不一致会让每轮同步都误判为"有变化"。
  *
  * ── DO UPDATE 的 WHERE 子句 ─────────────────────────────────────────────────
  *
@@ -45,9 +45,10 @@
  *     `GREATEST(users.last_login_at, EXCLUDED.last_login_at)`。源值已在 sync 里由
  *     墙上时间换算成真时刻（derive.wallClockToInstant），否则老库的值永远快 10 小时。
  *
- * ⚠️ users 的 DO UPDATE **刻意不含 managed_company_ids**（不变式 I3，见
- *    sync-simple.js 头部）：SQL Server 没有这个字段，它由 Pro 人工维护。
- *    它出现在 INSERT 的列里（新用户要有初值），但更新时绝不覆盖。
+ * 🗑️ 2026-12-07（第 ⑤ 步）：`managed_company_ids` 整列已不再同步。
+ *    它曾经是 INSERT 有、DO UPDATE 刻意没有的那个特例（不变式 I3）。
+ *    manager 判定已切到 Pro 独有的 `user_role_assignments`，列本身由
+ *    migrations/009 删掉。sqltopg 从此完全不知道 manager 是怎么回事。
  *
  * ── 🔴 加一列必须改五处，漏一处就静默失效 ───────────────────────────────────
  *
@@ -119,14 +120,13 @@ export const UPSERT_USERS = `
 INSERT INTO users (
   user_id, company_id, email, email_verified, mobile, mobile_verified,
   name, user_name, password_hash, avatar_url, jw_code, production,
-  roles, managed_company_ids, activated, mfa_enabled,
+  roles, activated, mfa_enabled,
   last_login_at, created_at, updated_at
 )
 SELECT
   x.user_id, x.company_id, x.email, x.email_verified, x.mobile, x.mobile_verified,
   x.name, x.user_name, x.password_hash, x.avatar_url, x.jw_code, x.production,
   ARRAY(SELECT jsonb_array_elements_text(x.roles))::varchar[],
-  ARRAY(SELECT jsonb_array_elements_text(x.managed_company_ids)::int),
   x.activated, x.mfa_enabled,
   x.last_login_at, x.created_at, x.updated_at
   FROM jsonb_to_recordset($1::jsonb) AS x(
@@ -134,7 +134,7 @@ SELECT
     mobile varchar, mobile_verified boolean, name varchar, user_name varchar,
     password_hash varchar,
     avatar_url varchar, jw_code varchar, production boolean,
-    roles jsonb, managed_company_ids jsonb,
+    roles jsonb,
     activated boolean, mfa_enabled boolean,
     last_login_at timestamptz, created_at timestamptz, updated_at timestamptz
   )

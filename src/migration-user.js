@@ -24,7 +24,6 @@
  *   Production            → production      🆕  billingUser = production AND jw_code 非空。
  *                                               直通，**不参与任何派生**（见下方 ①）
  *   UserTypeId            → roles                见 derive.deriveRoles
- *   UserTypeId+CompanyId  → managed_company_ids  见 derive.deriveManagedCompanyIds
  *   Activated             → activated
  *   RequiresTwoFactorAuth → mfa_enabled
  *   LastLoginTime         → last_login_at        墙上时间换算成真时刻（derive.wallClockToInstant）
@@ -62,7 +61,6 @@ import sql from 'mssql';
 import { startProgress } from './progress.js';
 import {
   deriveRoles,
-  deriveManagedCompanyIds,
   deriveJwCode,
   deriveDisplayName,
   deriveLoginName,
@@ -144,7 +142,6 @@ async function migrateUsers(pgClient) {
 
   for (const row of rows) {
     const roles = deriveRoles(row.UserTypeId);
-    const managedCompanyIds = deriveManagedCompanyIds(row.UserTypeId, row.CompanyId);
     roleTally.set(roles.join('+'), (roleTally.get(roles.join('+')) ?? 0) + 1);
 
     await pgClient.query(
@@ -162,14 +159,13 @@ async function migrateUsers(pgClient) {
          jw_code,
          production,
          roles,
-         managed_company_ids,
          activated,
          mfa_enabled,
          last_login_at,
          created_at,
          updated_at
        )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
       [
         row.UserId,
         row.CompanyId,
@@ -184,7 +180,6 @@ async function migrateUsers(pgClient) {
         deriveJwCode(row.JWCode),                 // jw_code
         toBool(row.Production),                   // production（billingUser 判据的另一半，不参与派生）
         roles,
-        managedCompanyIds,
         toBool(row.Activated),
         toBool(row.RequiresTwoFactorAuth),        // mfa_enabled
         wallClockToInstant(row.LastLoginTime),    // last_login_at（墙上时间 → 真时刻）

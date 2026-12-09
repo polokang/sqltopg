@@ -8,8 +8,9 @@
  *
  * 重建的表（DROP + CREATE）：users · companies · controllers · user_controller_assignments ·
  *   user_identities · user_mfa_factors，以及 4 个视图。
- *   ⚠️ users.managed_company_ids 是 Pro 人工维护的（不变式 I3），重建后回到派生初值，
- *      有人工配置时先备份。
+ *   ⚠️ **user_role_assignments 绝不能加进 DROP 列表**（09 §9 ②）：它存的是
+ *      RBAC 的人工授权（跨公司 manager、super），重建一次就没了。
+ *      本脚本完全不知道这张表，保持这样。
  * 跨重建保留的表（CREATE TABLE IF NOT EXISTS）：controller_subscriptions ·
  *   controller_service_logs · controller_service_tasks · admin_controller_notes · sync_runs
  *
@@ -133,10 +134,9 @@ async function initDatabase() {
     //   src/derive.js 的 deriveRoles）。**没有 owner** —— Owner 是 per-controller
     //   的关系（controllers.owner_user_id），不是用户属性。
     //
-    // managed_company_ids —— ⚠️ **Pro 独有数据，增量同步永不覆盖**。SQL Server
-    //   里没有对应字段。初值由 derive.js 的 deriveManagedCompanyIds 给
-    //   （CorporateManager → [本人公司]），之后只由 Pro 的界面维护 —— 邮件里
-    //   Nick Duncan / Jay Dean 要管 HydroChem 多家分公司，只能人工配。
+    // 🗑️ managed_company_ids —— 2026-12-07（第 ⑤ 步）删除。manager 判定已切到
+    //   Pro 独有的 user_role_assignments 表，sqltopg 完全不碰那张表
+    //   （09 §9 ②：它绝不能进本文件的 DROP 列表，天然安全）。
     //
     // jw_code —— Jiwa 往来户编码。邮件："Jiwa Code should be linked to Owner
     //   -> so maybe in userinfomation." 所以挂在 user 上，companies 表没有这一列。
@@ -165,7 +165,6 @@ async function initDatabase() {
         --   与本列无关。
         production          BOOLEAN      NOT NULL DEFAULT false,
         roles               VARCHAR[]    NOT NULL DEFAULT ARRAY['operator']::varchar[],
-        managed_company_ids INTEGER[],
         activated           BOOLEAN      NOT NULL DEFAULT true,
         mfa_enabled         BOOLEAN      NOT NULL DEFAULT false,
         linked_providers    VARCHAR[]    NOT NULL DEFAULT '{}',
@@ -183,8 +182,6 @@ async function initDatabase() {
     await client.query(`CREATE INDEX ON users (user_name);`);
     // 代码里到处 email.toLowerCase()，但上面的 UNIQUE 是大小写敏感的
     await client.query(`CREATE UNIQUE INDEX users_email_lower_idx ON users (lower(email));`);
-    // Manager 路径判定 (company_id = ANY(managed_company_ids)) 每次列表查询都要跑
-    await client.query(`CREATE INDEX ON users USING GIN (managed_company_ids);`);
     await client.query(`CREATE INDEX ON users USING GIN (roles);`);
 
     // ── 5. companies ─────────────────────────────────────────────────────────
@@ -289,7 +286,7 @@ async function initDatabase() {
     //                       那次更正是错的，2026-09-18 已改回。
     //   company_id        ← 取 **ControllerInfo.CompanyId 原值**（"这台设备由哪家
     //                       公司管理"），不是 Owner 所属公司。这是 Manager 权限的
-    //                       判据（managed_company_ids ∋ company_id），取错会让
+    //                       判据（user_role_assignments 里 manager 授权的公司），取错会让
     //                       两站的可见范围不一致 —— 生产数据里两者有 223 台不同。
     //   system_type       ← 旧名 FirmwareVersion。**装的不是固件版本**，而是设备的
     //                       功能类型（CT / PRO / SP / ADV …共 13 个取值）。真正的固件
