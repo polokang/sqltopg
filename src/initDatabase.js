@@ -166,6 +166,12 @@ async function initDatabase() {
         production          BOOLEAN      NOT NULL DEFAULT false,
         roles               VARCHAR[]    NOT NULL DEFAULT ARRAY['operator']::varchar[],
         activated           BOOLEAN      NOT NULL DEFAULT true,
+        -- ← UserInfomation.RequiresTwoFactorAuth（tinyint）：0=关 1=短信 2=邮件。
+        --   老站 LoginController.cs:89 按这三个值分流，双跑期不能改语义。
+        --   mfa_enabled 是它的布尔投影（= mfa_channel <> 0），两列都由
+        --   derive.deriveMfaChannel() 派生，**不要再用 toBool()**（toBool(2) 是 false）。
+        mfa_channel         SMALLINT     NOT NULL DEFAULT 0
+                              CHECK (mfa_channel IN (0, 1, 2)),
         mfa_enabled         BOOLEAN      NOT NULL DEFAULT false,
         linked_providers    VARCHAR[]    NOT NULL DEFAULT '{}',
         last_login_at       TIMESTAMPTZ,

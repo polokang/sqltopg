@@ -25,7 +25,9 @@
  *                                               直通，**不参与任何派生**（见下方 ①）
  *   UserTypeId            → roles                见 derive.deriveRoles
  *   Activated             → activated
- *   RequiresTwoFactorAuth → mfa_enabled
+ *   RequiresTwoFactorAuth → mfa_channel     🆕  0=关 1=短信 2=邮件，见 derive.deriveMfaChannel
+ *                         → mfa_enabled         = mfa_channel <> 0。**不要用 toBool()**，
+ *                                               本列是 tinyint，toBool(2) 是 false
  *   LastLoginTime         → last_login_at        墙上时间换算成真时刻（derive.wallClockToInstant）
  *   DateCreated           → created_at
  *   LastUpdateDate        → updated_at           源列可空，空则回退 DateCreated
@@ -68,6 +70,8 @@ import {
   dedupeUsersByEmail,
   toBool,
   wallClockToInstant,
+  deriveMfaChannel,
+  deriveMfaEnabled,
 } from './derive.js';
 import { getSqlServerConfig, getPostgresUrl } from './dbConfig.js';
 
@@ -160,12 +164,13 @@ async function migrateUsers(pgClient) {
          production,
          roles,
          activated,
+         mfa_channel,
          mfa_enabled,
          last_login_at,
          created_at,
          updated_at
        )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
       [
         row.UserId,
         row.CompanyId,
@@ -181,7 +186,9 @@ async function migrateUsers(pgClient) {
         toBool(row.Production),                   // production（billingUser 判据的另一半，不参与派生）
         roles,
         toBool(row.Activated),
-        toBool(row.RequiresTwoFactorAuth),        // mfa_enabled
+        // ⚠️ 不能用 toBool()：本列是 tinyint，toBool(2)=false（见 derive.deriveMfaChannel）
+        deriveMfaChannel(row.RequiresTwoFactorAuth),   // mfa_channel  0=关 1=短信 2=邮件
+        deriveMfaEnabled(row.RequiresTwoFactorAuth),   // mfa_enabled  = mfa_channel <> 0
         wallClockToInstant(row.LastLoginTime),    // last_login_at（墙上时间 → 真时刻）
         row.DateCreated,                          // created_at
         row.LastUpdateDate,                       // updated_at（SELECT 里已 COALESCE）

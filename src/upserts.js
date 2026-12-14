@@ -120,14 +120,14 @@ export const UPSERT_USERS = `
 INSERT INTO users (
   user_id, company_id, email, email_verified, mobile, mobile_verified,
   name, user_name, password_hash, avatar_url, jw_code, production,
-  roles, activated, mfa_enabled,
+  roles, activated, mfa_channel, mfa_enabled,
   last_login_at, created_at, updated_at
 )
 SELECT
   x.user_id, x.company_id, x.email, x.email_verified, x.mobile, x.mobile_verified,
   x.name, x.user_name, x.password_hash, x.avatar_url, x.jw_code, x.production,
   ARRAY(SELECT jsonb_array_elements_text(x.roles))::varchar[],
-  x.activated, x.mfa_enabled,
+  x.activated, x.mfa_channel, x.mfa_enabled,
   x.last_login_at, x.created_at, x.updated_at
   FROM jsonb_to_recordset($1::jsonb) AS x(
     user_id int, company_id int, email varchar, email_verified boolean,
@@ -135,7 +135,7 @@ SELECT
     password_hash varchar,
     avatar_url varchar, jw_code varchar, production boolean,
     roles jsonb,
-    activated boolean, mfa_enabled boolean,
+    activated boolean, mfa_channel smallint, mfa_enabled boolean,
     last_login_at timestamptz, created_at timestamptz, updated_at timestamptz
   )
 ON CONFLICT (user_id) DO UPDATE SET
@@ -151,6 +151,7 @@ ON CONFLICT (user_id) DO UPDATE SET
   production      = EXCLUDED.production,
   roles           = EXCLUDED.roles,
   activated       = EXCLUDED.activated,
+  mfa_channel     = EXCLUDED.mfa_channel,
   mfa_enabled     = EXCLUDED.mfa_enabled,
   last_login_at   = GREATEST(users.last_login_at, EXCLUDED.last_login_at),
   updated_at      = EXCLUDED.updated_at,
@@ -158,12 +159,14 @@ ON CONFLICT (user_id) DO UPDATE SET
 WHERE users.sync_source <> 'mssql'
    OR (users.company_id, users.email, users.email_verified, users.mobile,
        users.mobile_verified, users.name, users.user_name, users.password_hash,
-       users.jw_code, users.production, users.roles, users.activated, users.mfa_enabled,
+       users.jw_code, users.production, users.roles, users.activated,
+       users.mfa_channel, users.mfa_enabled,
        users.last_login_at, users.updated_at)
   IS DISTINCT FROM
       (EXCLUDED.company_id, EXCLUDED.email, EXCLUDED.email_verified, EXCLUDED.mobile,
        EXCLUDED.mobile_verified, EXCLUDED.name, EXCLUDED.user_name, EXCLUDED.password_hash,
-       EXCLUDED.jw_code, EXCLUDED.production, EXCLUDED.roles, EXCLUDED.activated, EXCLUDED.mfa_enabled,
+       EXCLUDED.jw_code, EXCLUDED.production, EXCLUDED.roles, EXCLUDED.activated,
+       EXCLUDED.mfa_channel, EXCLUDED.mfa_enabled,
        GREATEST(users.last_login_at, EXCLUDED.last_login_at), EXCLUDED.updated_at)
 `;
 

@@ -52,6 +52,14 @@ OperationLog ┈┈（只读，认备注作者）┈┈▶  admin_controller_not
 - `UserInfomation` 还被 `companies` 用来取 logo（Owner 的 `Logo`），被 `controllers` 用来取 `billing_email`（Owner 的 `Email`）。
 - `OperationLog` 会**全量**读一遍改过 `Notes` 的 `MODIFY_CONTROLLER` 记录，用来反推 `admin_controller_notes.created_by`（每段备注是谁写的）。⚠️ adminpage 2026-10-30 起不再写 `OperationLog`，之后新加的备注认不出作者，`created_by` 为 NULL。
 
+**一个容易写错的列映射（2026-12-14 修）：**
+
+`UserInfomation.RequiresTwoFactorAuth` 是 **tinyint**（0=关 1=短信 2=邮件），不是 BIT。
+它映射到 `users.mfa_channel`（R-146 新增），`users.mfa_enabled` 是它的布尔投影。
+两列都必须走 `derive.deriveMfaChannel()` / `deriveMfaEnabled()`，
+**不能用 `toBool()`** —— 那个函数是给 BIT 写的，`toBool(2)` 返回 `false`，
+旧代码因此把生产上 16 个"邮件 2FA"用户同步成了「没开 2FA」。
+
 ---
 
 ## 3. 按 PG 表看（执行顺序 + 删除语义）

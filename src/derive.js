@@ -38,6 +38,12 @@ export const USER_TYPE = {
 /** PG 侧的权限分级，与 aquareporter-api/src/domain/permission.ts 保持一致。 */
 export const PERMISSION = { READONLY: 0, NORMAL: 50, OWNER: 100 };
 
+/**
+ * users.mfa_channel ← UserInfomation.RequiresTwoFactorAuth（tinyint NULL）。
+ * 老站 LoginController.cs:89 按这三个值分流，双跑期不能改语义。
+ */
+export const MFA_CHANNEL = { NONE: 0, SMS: 1, EMAIL: 2 };
+
 // ─── 通用小工具 ──────────────────────────────────────────────────────────────
 
 /** SQL Server 的 BIT 可能以 1 / true / '1' / 'true' 回来。 */
@@ -629,6 +635,24 @@ export const deriveLoginName = (row) => nullIfBlank(row.UserName);
 
 /** users.mobile 的默认值，与老站 ControllerController.AddUser 一致。 */
 export const deriveMobile = (mobile) => nullIfBlank(mobile) ?? '0000000000';
+
+/**
+ * users.mfa_channel ← RequiresTwoFactorAuth。NULL / 越界值一律当"关闭"。
+ *
+ * ⚠️ **不要用 `toBool()` 处理这一列。** 那个函数是给 BIT 写的
+ * （`v === 1 || v === true || ...`），而本列是 tinyint，**`toBool(2)` 返回 false** ——
+ * 2026-12-14 之前 `mfa_enabled` 就是这么同步的，结果生产上 16 个"邮件 2FA"用户
+ * 在 PG 里全被标成「没开 2FA」。渠道列加进来的同时这个 bug 一并修掉：
+ * `mfa_enabled` 现在由本函数派生，两列永远一致。
+ */
+export function deriveMfaChannel(requiresTwoFactorAuth) {
+    const n = Number(requiresTwoFactorAuth);
+    return n === MFA_CHANNEL.SMS || n === MFA_CHANNEL.EMAIL ? n : MFA_CHANNEL.NONE;
+}
+
+/** users.mfa_enabled —— 派生自 mfa_channel，保证两列不会各说各话。 */
+export const deriveMfaEnabled = (requiresTwoFactorAuth) =>
+    deriveMfaChannel(requiresTwoFactorAuth) !== MFA_CHANNEL.NONE;
 
 // ─── 去重 ────────────────────────────────────────────────────────────────────
 

@@ -101,6 +101,8 @@ import {
   deriveCompanyLogo,
   DEFAULT_LOGO,
   wallClockToInstant,
+  deriveMfaChannel,
+  deriveMfaEnabled,
 } from './derive.js';
 import { getSqlServerConfig, getPostgresUrl } from './dbConfig.js';
 import { startRun, finishRun } from './syncLog.js';
@@ -275,7 +277,11 @@ async function syncUsers(pgClient, mssqlPool) {
       production:          toBool(row.Production),
       roles:               deriveRoles(row.UserTypeId),
       activated:           toBool(row.Activated),
-      mfa_enabled:         toBool(row.RequiresTwoFactorAuth),
+      // ⚠️ 这两列**不能用 toBool()** —— 它是给 BIT 写的，而 RequiresTwoFactorAuth
+      //    是 tinyint（0/1/2），`toBool(2)` 返回 false。2026-12-14 之前就是这么写的，
+      //    导致生产上 16 个"邮件 2FA"用户在 PG 里全被标成「没开 2FA」。
+      mfa_channel:         deriveMfaChannel(row.RequiresTwoFactorAuth),
+      mfa_enabled:         deriveMfaEnabled(row.RequiresTwoFactorAuth),
       // 墙上时间 → 真时刻；UPSERT 取与 PG 现值较晚者（Q19，Pro 登录只写 PG）
       last_login_at:       wallClockToInstant(row.LastLoginTime),
       created_at:          row.DateCreated,
